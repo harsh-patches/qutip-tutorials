@@ -109,23 +109,25 @@ jobs:
         rm template.ipynb
 
     - name: List notebook warnings
-      shell: python
       run: |
-        import os, re, collections, pathlib
+        cd notebooks
+        grep -rHoE --include='*.ipynb' '[^"\\]*:[0-9]+: [A-Za-z]+Warning: ' . > "$RUNNER_TEMP/warnings.txt" || true
+        python - "$RUNNER_TEMP/warnings.txt" <<'EOF'
+        import os, re, sys, collections
         counts = collections.Counter()
-        for nb in pathlib.Path("notebooks").rglob("*.ipynb"):
-            for src, kind in re.findall(r'([^"\\\n]*):\d+: ([A-Za-z]+Warning): ', nb.read_text(encoding="utf8")):
-                pkg = re.search(r"(?:site|dist)-packages/([^/:.]+)", src)
-                pkg = pkg[1] if pkg else "notebook code" if "ipykernel_" in src else "other"
-                counts[kind, pkg, nb.relative_to("notebooks").as_posix()] += 1
+        for line in open(sys.argv[1], encoding="utf8"):
+            nb, src, kind = re.fullmatch(r"\./(.*?\.ipynb):(.*):\d+: (\w+): \n?", line).groups()
+            pkg = re.search(r"(?:site|dist)-packages/([^/:.]+)", src)
+            pkg = pkg[1] if pkg else "notebook code" if "ipykernel_" in src else "other"
+            counts[kind, pkg, nb] += 1
 
         lines, last = [], (None, None)
-        for (kind, pkg, name), n in sorted(counts.items()):
+        for (kind, pkg, nb), n in sorted(counts.items()):
             if kind != last[0]:
                 lines += ["", f"{kind}:"]
             if (kind, pkg) != last:
                 lines += [f"  {pkg}:"]
-            lines += [f"    {n:3d}x {name}"]
+            lines += [f"    {n:3d}x {nb}"]
             last = (kind, pkg)
 
         if lines:
@@ -134,6 +136,7 @@ jobs:
             print(note, found, sep="\n")
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
                 summary.write(f"### Notebook warnings (${{ matrix.label }})\n{note}\n```\n{found}\n```\n")
+        EOF
 
     - name: Copy cuQuantum notebook
       # Without GPU, this notebook can't be ran.
