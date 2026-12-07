@@ -110,33 +110,31 @@ jobs:
         rm template.ipynb
 
     - name: List notebook warnings
+      shell: python
       run: |
-        cd notebooks
-        raw=$(grep -rHoE --include='*.ipynb' '[^"\\]*:[0-9]+: [A-Za-z]+Warning: ' . || true)
-        if [[ -n "$raw" ]]; then
-          found=$(echo "$raw" | awk '
-            {
-              nb = $0; sub(/\.ipynb:.*/, ".ipynb", nb); sub(/^\.\//, "", nb)
-              type = $0; sub(/: $/, "", type); sub(/.*: /, "", type)
-              pkg = "other"
-              if (match($0, /(site|dist)-packages\/[^\/:]+/)) {
-                pkg = substr($0, RSTART, RLENGTH); sub(/.*\//, "", pkg); sub(/\.py$/, "", pkg)
-              } else if ($0 ~ /ipykernel_/) {
-                pkg = "notebook code"
-              }
-              n[type "\t" pkg "\t" nb]++
-            }
-            END { for (k in n) print k "\t" n[k] }' | sort | awk -F'\t' '
-            $1 != type { if (NR > 1) print ""; print $1 ":"; type = $1; pkg = "" }
-            $2 != pkg { print "  " $2 ":"; pkg = $2 }
-            { print "    " $4 ": " $3 }')
-          note='Each line represents `<number of warnings>: <notebook name>`'
-          echo "$note"
-          echo "$found"
-          count=$(echo "$raw" | cut -d: -f1 | sort -u | wc -l)
-          echo "::warning title=Notebook warnings (${{ matrix.label }})::$count notebooks print warnings, see the job summary for the list."
-          { echo "### Notebook warnings (${{ matrix.label }})"; echo "$note"; echo '```'; echo "$found"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-        fi
+        import os, re, collections, pathlib
+        counts = collections.Counter()
+        for nb in pathlib.Path("notebooks").rglob("*.ipynb"):
+            for src, kind in re.findall(r'([^"\\\n]*):\d+: ([A-Za-z]+Warning): ', nb.read_text(encoding="utf8")):
+                pkg = re.search(r"(?:site|dist)-packages/([^/:.]+)", src)
+                pkg = pkg[1] if pkg else "notebook code" if "ipykernel_" in src else "other"
+                counts[kind, pkg, nb.relative_to("notebooks").as_posix()] += 1
+
+        lines, last = [], (None, None)
+        for (kind, pkg, name), n in sorted(counts.items()):
+            if kind != last[0]:
+                lines += ["", f"{kind}:"]
+            if (kind, pkg) != last:
+                lines += [f"  {pkg}:"]
+            lines += [f"    {n:3d}x {name}"]
+            last = (kind, pkg)
+
+        if lines:
+            note = "Counts are warnings per notebook."
+            found = "\n".join(lines[1:])
+            print(note, found, sep="\n")
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                summary.write(f"### Notebook warnings (${{ matrix.label }})\n{note}\n```\n{found}\n```\n")
 
     - name: Copy cuQuantum notebook
       # Without GPU, this notebook can't be ran.
